@@ -13,10 +13,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
 
-    timeout-minutes: 30
-
     steps:
-
       - name: Checkout Repository
         uses: actions/checkout@v4
 
@@ -26,37 +23,44 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Verify Android SDK
+      - name: Find Android Project
+        id: project
+        shell: bash
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          test -d "$ANDROID_HOME"
-          java -version
+          echo "Repository files:"
+          ls -la
 
-      - name: Grant Gradle Permission
-        run: chmod +x gradlew
+          WRAPPER=$(find . -name gradlew -type f -print -quit)
 
-      - name: Verify Gradle
-        run: ./gradlew --version
+          if [ -n "$WRAPPER" ]; then
+            PROJECT_DIR=$(dirname "$WRAPPER")
+            echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+            echo "wrapper=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Gradle wrapper not found."
+            echo "wrapper=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Build Debug APK
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK Using Wrapper
+        if: steps.project.outputs.wrapper == 'true'
+        working-directory: ${{ steps.project.outputs.dir }}
         run: |
-          ./gradlew assembleDebug \
-            --stacktrace \
-            --info \
-            --no-daemon
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace --no-daemon
+
+      - name: Check Missing Wrapper
+        if: steps.project.outputs.wrapper == 'false'
+        run: |
+          echo "ERROR: gradlew is missing."
+          echo "Upload the complete Android Gradle project."
+          exit 1
 
       - name: Upload APK
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: TPMS-Android-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: "**/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
-          retention-days: 30
-
-      - name: Build Summary
-        if: success()
-        run: |
-          echo "## TPMS APK Build Successful" >> "$GITHUB_STEP_SUMMARY"
-          echo "Download the APK from Artifacts." >> "$GITHUB_STEP_SUMMARY"
